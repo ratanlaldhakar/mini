@@ -3,21 +3,17 @@
 import { useState, useEffect } from 'react';
 import dynamic from 'next/dynamic';
 import { supabase } from '@/utils/supabase';
-import { MapPin, Globe } from 'lucide-react';
-import TextReveal from '@/components/TextReveal';
-import PageTransition from '@/components/PageTransition';
-import FloatingParticles from '@/components/FloatingParticles';
+import { signMediaMap } from '@/utils/media';
+import AuthGate from '@/components/AuthGate';
 
-
-// Dynamically import MapComponent to prevent window errors during SSR build
 const MapComponent = dynamic(() => import('@/components/MapComponent'), {
   ssr: false,
   loading: () => (
-    <div className="w-full h-[550px] flex flex-col items-center justify-center glass rounded-2xl border border-white/5 bg-slate-950/20">
-      <div className="w-10 h-10 border-t-2 border-cyan-500 border-r-2 border-r-transparent rounded-full animate-spin mb-3"></div>
-      <p className="text-xs text-muted-foreground">Plotting global coordinates...</p>
+    <div className="w-full h-[540px] flex flex-col items-center justify-center album-card rounded-2xl">
+      <div className="w-6 h-6 rounded-full border-2 border-[var(--ice)] border-t-[var(--sky)] animate-spin mb-3" />
+      <p className="text-xs text-muted-foreground">Loading map…</p>
     </div>
-  )
+  ),
 });
 
 interface Memory {
@@ -29,15 +25,17 @@ interface Memory {
   location: { name: string; latitude: number; longitude: number } | null;
 }
 
-export default function MapPage() {
+function MapContent() {
   const [memories, setMemories] = useState<Memory[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    let active = true;
+
     const fetchMemories = async () => {
       try {
         setLoading(true);
-        const { data, error } = await supabase
+        const { data } = await supabase
           .from('memories')
           .select(`
             id, title, date, cover_image,
@@ -46,57 +44,68 @@ export default function MapPage() {
           `)
           .order('date', { ascending: false });
 
-        if (data) {
-          // Keep only memories with coordinates
-          const coordinateMemories = data.filter((m: any) => 
-            m.location && m.location.latitude !== undefined && m.location.longitude !== undefined
-          );
-          setMemories(coordinateMemories as any);
-        }
+        if (!active) return;
+        const rows = (data || []).filter(
+          (m: any) =>
+            m.location &&
+            m.location.latitude !== undefined &&
+            m.location.longitude !== undefined
+        ) as any as Memory[];
+
+        const signedMap = await signMediaMap(rows.map((m) => m.cover_image), 'photos');
+        if (!active) return;
+
+        setMemories(
+          rows.map((m) => ({
+            ...m,
+            cover_image: m.cover_image ? signedMap[m.cover_image] || null : null,
+          }))
+        );
       } catch (err) {
         console.error('Error fetching coordinate memories:', err);
       } finally {
-        setLoading(false);
+        if (active) setLoading(false);
       }
     };
 
     fetchMemories();
+    return () => {
+      active = false;
+    };
   }, []);
 
   return (
-    <PageTransition>
-      <div className="flex flex-col space-y-8 py-4 relative">
-        <FloatingParticles className="z-0 opacity-30 pointer-events-none" count={30} />
-        {/* Header */}
-        <div className="space-y-2 relative z-10">
-          <TextReveal animation="blur-in">
-            <div className="inline-flex items-center space-x-1.5 px-3 py-1 rounded-full bg-cyan-500/10 text-cyan-500 text-xs font-semibold uppercase tracking-wider">
-              <Globe className="w-3.5 h-3.5" />
-              <span>Interactive Globe</span>
-            </div>
-          </TextReveal>
-          <TextReveal animation="slide-up" delay={0.1}>
-            <h1 className="text-3xl sm:text-5xl font-serif font-black tracking-tight">The Memory Map</h1>
-          </TextReveal>
-          <TextReveal animation="fade-up" delay={0.2}>
-            <p className="text-muted-foreground text-sm max-w-xl font-light">
-              An interactive cartographic catalog charting all cities, landmarks, and adventures traversed by Vasu & Mini. Click map pins to trigger visual memory details.
-            </p>
-          </TextReveal>
-        </div>
+    <div className="w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 sm:pt-10 pb-20 space-y-8">
+      <header className="space-y-2 max-w-xl">
+        <p className="text-[11px] uppercase tracking-[0.26em] text-[var(--deep-blue)] font-medium">
+          Memory Map
+        </p>
+        <h1 className="text-3xl sm:text-5xl font-serif font-medium tracking-tight text-foreground">
+          Places We&apos;ve Been
+        </h1>
+        <p className="text-sm text-muted-foreground">
+          Tap any pin to revisit a memory from that spot.
+        </p>
+      </header>
 
-        {/* Map rendering */}
-        {loading ? (
-          <div className="w-full h-[550px] flex flex-col items-center justify-center glass rounded-2xl border border-white/5 bg-slate-950/20 relative z-10">
-            <div className="w-10 h-10 border-t-2 border-cyan-500 border-r-2 border-r-transparent rounded-full animate-spin mb-3"></div>
-            <p className="text-xs text-muted-foreground font-semibold">Aligning satellites...</p>
-          </div>
-        ) : (
-          <div className="relative z-10">
-            <MapComponent memories={memories} />
-          </div>
-        )}
-      </div>
-    </PageTransition>
+      {loading ? (
+        <div className="w-full h-[540px] flex flex-col items-center justify-center album-card rounded-2xl">
+          <div className="w-6 h-6 rounded-full border-2 border-[var(--ice)] border-t-[var(--sky)] animate-spin mb-3" />
+          <p className="text-xs text-muted-foreground">Plotting places…</p>
+        </div>
+      ) : (
+        <div className="album-card rounded-2xl overflow-hidden p-1.5">
+          <MapComponent memories={memories} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default function MapPage() {
+  return (
+    <AuthGate>
+      <MapContent />
+    </AuthGate>
   );
 }

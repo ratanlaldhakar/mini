@@ -10,6 +10,7 @@ import {
 import TextReveal from '@/components/TextReveal';
 import PageTransition from '@/components/PageTransition';
 import FloatingParticles from '@/components/FloatingParticles';
+import AuthGate from '@/components/AuthGate';
 
 
 interface AnalyticsData {
@@ -26,7 +27,7 @@ interface AnalyticsData {
   yearlyGrowth: { year: string; count: number }[];
 }
 
-export default function AnalyticsPage() {
+function AnalyticsContent() {
   const [data, setData] = useState<AnalyticsData>({
     totalMemories: 0,
     totalPhotos: 0,
@@ -171,7 +172,7 @@ export default function AnalyticsPage() {
 
   return (
     <PageTransition>
-      <div className="flex flex-col space-y-10 py-4 relative">
+      <div className="w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col space-y-8 py-6 pb-20 relative">
         <FloatingParticles className="z-0 opacity-35 pointer-events-none" count={35} />
         {/* Background blobs */}
         <div className="absolute top-1/4 left-1/4 w-80 h-80 bg-cyan-500/5 rounded-full blur-3xl -z-10 animate-pulse-slow"></div>
@@ -396,5 +397,13 @@ export default function AnalyticsPage() {
       )}
     </div>
     </PageTransition>
+  );
+}
+
+export default function AnalyticsPage() {
+  return (
+    <AuthGate>
+      <AnalyticsContent />
+    </AuthGate>
   );
 }

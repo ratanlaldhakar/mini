@@ -2,6 +2,8 @@
 
 import { useState, useEffect, useRef } from 'react';
 import { supabase } from '@/utils/supabase';
+import { signMediaMap } from '@/utils/media';
+import AuthGate from '@/components/AuthGate';
 import { motion } from 'framer-motion';
 import { BookOpen, Plus, Save, Trash2, RotateCw, ZoomIn, ZoomOut, 
   Layers, Image as ImageIcon, Heart, Info, RefreshCw, Palette
@@ -53,7 +55,7 @@ const getCoverImageStyle = (memory: any) => {
   return { objectFit: 'cover' as const, objectPosition: `${pos.x}% ${pos.y}%` };
 };
 
-export default function ScrapbookPage() {
+function ScrapbookContent() {
   const { theme } = useTheme();
   const [memories, setMemories] = useState<Memory[]>([]);
   const [items, setItems] = useState<ScrapbookItem[]>([]);
@@ -136,7 +138,11 @@ export default function ScrapbookPage() {
         const mems = memsResult.data;
         
         if (mems) {
-          let sortedMems = [...mems];
+          const urlMap = await signMediaMap(mems.map((m: any) => m.cover_image), 'photos');
+          let sortedMems: Memory[] = mems.map((m: any) => ({
+            ...m,
+            cover_image: m.cover_image ? urlMap[m.cover_image] || m.cover_image : null,
+          }));
           if (sortMode === 'custom') {
             sortedMems.sort((a, b) => (a.display_order || 0) - (b.display_order || 0));
           } else if (sortMode === 'date_oldest') {
@@ -322,7 +328,7 @@ export default function ScrapbookPage() {
 
   return (
     <PageTransition>
-      <div className="flex flex-col space-y-8 py-4 relative">
+      <div className="w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col space-y-8 py-6 pb-20 relative">
         <FloatingParticles className="z-0 opacity-30 pointer-events-none" count={30} />
         {/* Header Controls */}
         <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4 relative z-10">
@@ -569,5 +575,13 @@ export default function ScrapbookPage() {
       )}
     </div>
     </PageTransition>
+  );
+}
+
+export default function ScrapbookPage() {
+  return (
+    <AuthGate>
+      <ScrapbookContent />
+    </AuthGate>
   );
 }

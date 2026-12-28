@@ -1,24 +1,17 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import Link from 'next/link';
+import Image from 'next/image';
 import { supabase } from '@/utils/supabase';
-import { motion } from 'framer-motion';
-import { 
-  Calendar, MapPin, Heart, ArrowRight, Star, Award, 
-  Hourglass, Clock, Sparkles 
-} from 'lucide-react';
-import TextReveal from '@/components/TextReveal';
-import ImageReveal from '@/components/ImageReveal';
-import MagneticButton from '@/components/MagneticButton';
-import PageTransition from '@/components/PageTransition';
-import FloatingParticles from '@/components/FloatingParticles';
-
+import { signMediaMap } from '@/utils/media';
+import AuthGate from '@/components/AuthGate';
+import { Calendar, MapPin, Heart, ArrowRight } from 'lucide-react';
 
 interface Memory {
   id: string;
   title: string;
-  description: string;
+  description: string | null;
   date: string;
   cover_image: string | null;
   cover_mode?: string;
@@ -28,36 +21,43 @@ interface Memory {
   location: { name: string } | null;
 }
 
-const getCoverImageStyle = (memory: Memory) => {
-  const mode = memory.cover_mode || 'smart_crop';
-  const pos = memory.cover_position || { x: 50, y: 50 };
-  
-  if (mode === 'contain') {
-    return { objectFit: 'contain' as const, objectPosition: 'center' };
+function getObjectPosition(memory: Memory) {
+  const pos = memory.cover_position;
+  if (pos && typeof pos.x === 'number' && typeof pos.y === 'number') {
+    return `${pos.x}% ${pos.y}%`;
   }
-  if (mode === 'fill') {
-    return { objectFit: 'cover' as const, objectPosition: 'center' };
-  }
-  return { objectFit: 'cover' as const, objectPosition: `${pos.x}% ${pos.y}%` };
-};
-
-interface GroupedMemories {
-  [year: string]: {
-    [month: string]: Memory[];
-  };
+  return '50% 20%';
 }
 
-export default function TimelinePage() {
+function formatReadableDate(dateStr: string) {
+  try {
+    const [y, m, d] = dateStr.split('-').map(Number);
+    if (y && m && d) {
+      return new Date(y, m - 1, d).toLocaleDateString('en-US', {
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric',
+      });
+    }
+    return dateStr;
+  } catch {
+    return dateStr;
+  }
+}
+
+function TimelineContent() {
   const [memories, setMemories] = useState<Memory[]>([]);
+  const [signedUrls, setSignedUrls] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
-  const [activeYearFilter, setActiveYearFilter] = useState<string>('all');
-  const [years, setYears] = useState<string[]>([]);
+  const [activeYear, setActiveYear] = useState<string>('all');
 
   useEffect(() => {
+    let active = true;
+
     const fetchMemories = async () => {
       try {
         setLoading(true);
-        let timelineResult: any = await supabase
+        let res: any = await supabase
           .from('memories')
           .select(`
             id, title, description, date, cover_image, cover_mode, cover_position, favorite_flag,
@@ -66,122 +66,95 @@ export default function TimelinePage() {
           `)
           .order('date', { ascending: false });
 
-        if (timelineResult.error) {
-          console.error("Supabase Error Loading Memories in Timeline:", timelineResult.error);
-          if (timelineResult.error.code === '42703' || timelineResult.error.code === 'PGRST204' || (timelineResult.error.message && timelineResult.error.message.includes('cover_mode'))) {
-            console.warn("Database columns cover_mode/cover_position do not exist. Retrying timeline without them.");
-            timelineResult = await supabase
-              .from('memories')
-              .select(`
-                id, title, description, date, cover_image, favorite_flag,
-                category:categories(name, color),
-                location:locations(name)
-              `)
-              .order('date', { ascending: false });
-            if (timelineResult.error) {
-              console.error("Supabase Fallback Error Loading Memories in Timeline:", timelineResult.error);
-              throw timelineResult.error;
-            }
-          } else {
-            throw timelineResult.error;
-          }
+        if (res.error) {
+          res = await supabase
+            .from('memories')
+            .select(`
+              id, title, description, date, cover_image, favorite_flag,
+              category:categories(name, color),
+              location:locations(name)
+            `)
+            .order('date', { ascending: false });
+          if (res.error) throw res.error;
         }
 
-        const data: any[] | null = timelineResult.data;
+        if (!active) return;
+        const rows = (res.data || []) as Memory[];
+        setMemories(rows);
 
-        if (data) {
-          setMemories(data as any);
-          
-          // Extract unique years
-          const uniqueYears = Array.from(
-            new Set(data.map((m: any) => new Date(m.date).getFullYear().toString()))
-          ).sort((a, b) => b.localeCompare(a));
-          setYears(uniqueYears);
-        }
+        const urlMap = await signMediaMap(rows.map((m) => m.cover_image), 'photos');
+        if (active) setSignedUrls(urlMap);
       } catch (err) {
         console.error('Error fetching timeline:', err);
       } finally {
-        setLoading(false);
+        if (active) setLoading(false);
       }
     };
 
     fetchMemories();
+    return () => {
+      active = false;
+    };
   }, []);
 
-  // Filter memories by year
-  const filteredMemories = activeYearFilter === 'all'
-    ? memories
-    : memories.filter(m => new Date(m.date).getFullYear().toString() === activeYearFilter);
+  const years = useMemo(
+    () =>
+      Array.from(new Set(memories.map((m) => m.date.split('-')[0]).filter((y) => /^\d{4}$/.test(y)))).sort((a, b) =>
+        b.localeCompare(a)
+      ),
+    [memories]
+  );
 
-  // Group memories by Year -> Month
-  const grouped: GroupedMemories = {};
-  filteredMemories.forEach(memory => {
-    const d = new Date(memory.date);
-    const year = d.getFullYear().toString();
-    const month = d.toLocaleString('default', { month: 'long' });
-
-    if (!grouped[year]) {
-      grouped[year] = {};
+  const groupedByYear = useMemo(() => {
+    const filtered =
+      activeYear === 'all' ? memories : memories.filter((m) => m.date.startsWith(activeYear));
+    const map = new Map<string, Memory[]>();
+    for (const mem of filtered) {
+      const y = mem.date.split('-')[0] || 'Other';
+      const list = map.get(y);
+      if (list) list.push(mem);
+      else map.set(y, [mem]);
     }
-    if (!grouped[year][month]) {
-      grouped[year][month] = [];
-    }
-    grouped[year][month].push(memory);
-  });
-
-  // Month sorting order helper
-  const monthOrder = [
-    "January", "February", "March", "April", "May", "June", 
-    "July", "August", "September", "October", "November", "December"
-  ];
+    return Array.from(map.entries()).sort((a, b) => b[0].localeCompare(a[0]));
+  }, [memories, activeYear]);
 
   return (
-    <PageTransition>
-      <div className="flex flex-col space-y-10 py-4 relative">
-        <FloatingParticles className="z-0 opacity-30 pointer-events-none" count={30} />
-        {/* Background Orbs */}
-        <div className="absolute top-1/3 left-10 w-80 h-80 bg-cyan-500/5 rounded-full blur-3xl -z-10 animate-pulse-slow"></div>
-        <div className="absolute bottom-1/3 right-10 w-80 h-80 bg-sky-500/5 rounded-full blur-3xl -z-10 animate-pulse-slow"></div>
-
-        {/* Header */}
-        <div className="space-y-4 text-center max-w-2xl mx-auto relative z-10">
-          <TextReveal animation="blur-in">
-            <div className="inline-flex items-center space-x-1.5 px-3 py-1 rounded-full bg-cyan-500/10 text-cyan-500 text-xs font-semibold uppercase tracking-wider">
-              <Hourglass className="w-3.5 h-3.5" />
-              <span>Milestones</span>
-            </div>
-          </TextReveal>
-          <TextReveal animation="slide-up" delay={0.1}>
-            <h1 className="text-3xl sm:text-5xl font-serif font-black tracking-tight">Our Journey Timeline</h1>
-          </TextReveal>
-          <TextReveal animation="fade-up" delay={0.2}>
-            <p className="text-muted-foreground text-sm font-light">
-              A historical ledger of our friendship milestones. Filter by year to review the chapters of our shared cosmos.
-            </p>
-          </TextReveal>
-        </div>
+    <div className="w-full max-w-4xl mx-auto px-4 sm:px-6 pt-6 sm:pt-10 pb-20 space-y-10">
+      <header className="space-y-2 text-center max-w-xl mx-auto">
+        <p className="text-[11px] uppercase tracking-[0.26em] text-[var(--deep-blue)] font-medium">
+          Timeline
+        </p>
+        <h1 className="text-3xl sm:text-5xl font-serif font-medium tracking-tight text-foreground">
+          Our Journey
+        </h1>
+        <p className="text-sm text-muted-foreground">
+          Every milestone in chronological order.
+        </p>
+      </header>
 
       {/* Year Filter Pills */}
       {years.length > 0 && (
-        <div className="flex flex-wrap items-center justify-center gap-2 max-w-xl mx-auto pt-2">
+        <div className="flex flex-wrap items-center justify-center gap-2">
           <button
-            onClick={() => setActiveYearFilter('all')}
-            className={`px-4 py-2 rounded-xl text-xs font-semibold border transition-all ${
-              activeYearFilter === 'all'
-                ? 'bg-gradient-to-r from-cyan-500 to-sky-500 text-white border-transparent shadow'
-                : 'glass border-border/40 text-muted-foreground hover:text-foreground'
+            type="button"
+            onClick={() => setActiveYear('all')}
+            className={`min-h-[38px] px-4 rounded-full text-xs font-medium transition-colors cursor-pointer ${
+              activeYear === 'all'
+                ? 'bg-[var(--ice)] text-[var(--deep-blue)]'
+                : 'bg-muted/70 text-muted-foreground hover:text-foreground'
             }`}
           >
-            All Time
+            All years
           </button>
-          {years.map(year => (
+          {years.map((year) => (
             <button
               key={year}
-              onClick={() => setActiveYearFilter(year)}
-              className={`px-4 py-2 rounded-xl text-xs font-semibold border transition-all ${
-                activeYearFilter === year
-                  ? 'bg-gradient-to-r from-cyan-500 to-sky-500 text-white border-transparent shadow'
-                  : 'glass border-border/40 text-muted-foreground hover:text-foreground'
+              type="button"
+              onClick={() => setActiveYear(year)}
+              className={`min-h-[38px] px-4 rounded-full text-xs font-medium tabular-nums transition-colors cursor-pointer ${
+                activeYear === year
+                  ? 'bg-[var(--ice)] text-[var(--deep-blue)]'
+                  : 'bg-muted/70 text-muted-foreground hover:text-foreground'
               }`}
             >
               {year}
@@ -190,148 +163,103 @@ export default function TimelinePage() {
         </div>
       )}
 
-      {/* Timeline Section */}
       {loading ? (
-        <div className="max-w-2xl mx-auto w-full py-12 text-center">
-          <div className="w-10 h-10 border-t-2 border-cyan-500 border-r-2 border-r-transparent rounded-full animate-spin mx-auto mb-3"></div>
-          <span className="text-xs text-muted-foreground">Unrolling memory scroll...</span>
+        <div className="py-16 flex flex-col items-center gap-3">
+          <div className="w-6 h-6 rounded-full border-2 border-[var(--ice)] border-t-[var(--sky)] animate-spin" />
+          <span className="text-xs text-muted-foreground">Loading timeline…</span>
         </div>
-      ) : Object.keys(grouped).length > 0 ? (
-        <div className="max-w-3xl mx-auto w-full relative">
-          
-          {/* Central Vertical Timeline Trace */}
-          <div className="absolute left-4 md:left-1/2 top-0 bottom-0 w-0.5 bg-gradient-to-b from-cyan-500 via-cyan-500 to-sky-500/20 transform md:-translate-x-1/2 -z-10"></div>
+      ) : groupedByYear.length > 0 ? (
+        <div className="relative pl-6 sm:pl-10 space-y-12 before:content-[''] before:absolute before:left-[7px] sm:before:left-[9px] before:top-2 before:bottom-2 before:w-[2px] before:bg-[var(--sky)]/40">
+          {groupedByYear.map(([year, items]) => (
+            <section key={year} className="space-y-6 relative">
+              <div className="relative flex items-center gap-3">
+                <span
+                  aria-hidden="true"
+                  className="absolute -left-[24px] sm:-left-[39px] w-3.5 h-3.5 sm:w-4 sm:h-4 rounded-full bg-[var(--sky)] ring-4 ring-background"
+                />
+                <h2 className="text-2xl sm:text-3xl font-serif font-medium text-foreground tabular-nums">
+                  {year}
+                </h2>
+                <span className="text-xs text-[var(--deep-blue)] font-medium tabular-nums">
+                  {items.length}
+                </span>
+              </div>
 
-          {/* Group Loop: Year */}
-          {Object.keys(grouped)
-            .sort((a, b) => b.localeCompare(a)) // Newest Year first
-            .map((year, yearIdx) => (
-              <div key={year} className="space-y-8 mb-12">
-                
-                {/* Year Header Marker */}
-                <div className="flex md:justify-center relative">
-                  <div className="ml-1 md:ml-0 px-4 py-1.5 rounded-full bg-gradient-to-r from-cyan-600 to-sky-600 text-white text-sm font-extrabold font-mono shadow-md border border-white/10 z-10">
-                    {year}
-                  </div>
-                </div>
+              <div className="space-y-4">
+                {items.map((memory) => {
+                  const thumbSrc = memory.cover_image ? signedUrls[memory.cover_image] || null : null;
+                  return (
+                    <Link
+                      key={memory.id}
+                      href={`/memories/${memory.id}`}
+                      className="album-card group rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row gap-4 sm:items-center"
+                    >
+                      {thumbSrc ? (
+                        <div className="relative w-full sm:w-32 aspect-[4/3] sm:aspect-square rounded-xl overflow-hidden bg-muted shrink-0">
+                          <Image
+                            src={thumbSrc}
+                            alt={memory.title}
+                            fill
+                            unoptimized
+                            loading="lazy"
+                            sizes="(max-width: 640px) 100vw, 128px"
+                            style={{ objectFit: 'cover', objectPosition: getObjectPosition(memory) }}
+                            className="transition-transform duration-500 group-hover:scale-[1.04]"
+                          />
+                        </div>
+                      ) : (
+                        <div className="hidden sm:flex w-32 aspect-square rounded-xl bg-muted items-center justify-center shrink-0">
+                          <Heart className="w-6 h-6 text-muted-foreground/30" />
+                        </div>
+                      )}
 
-                {/* Group Loop: Month */}
-                {Object.keys(grouped[year])
-                  .sort((a, b) => monthOrder.indexOf(b) - monthOrder.indexOf(a)) // Newest Month first
-                  .map((month, monthIdx) => (
-                    <div key={month} className="space-y-6">
-                      
-                      {/* Month Label */}
-                      <div className="flex md:justify-center relative pl-8 md:pl-0">
-                        <span className="text-xs font-bold text-cyan-500 uppercase tracking-widest bg-background px-2.5 py-0.5 rounded-md border border-border/30 z-10 shadow-sm">
-                          {month}
-                        </span>
+                      <div className="flex-1 min-w-0 space-y-1.5">
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                          <span className="text-[var(--deep-blue)] font-medium tabular-nums">
+                            {formatReadableDate(memory.date)}
+                          </span>
+                          {memory.location?.name && (
+                            <span className="inline-flex items-center gap-1">
+                              <MapPin className="w-3 h-3" />
+                              {memory.location.name}
+                            </span>
+                          )}
+                        </div>
+                        <h3 className="text-lg sm:text-xl font-serif font-medium text-foreground group-hover:opacity-75 transition-opacity truncate">
+                          {memory.title}
+                        </h3>
+                        {memory.description && (
+                          <p className="text-xs sm:text-sm text-muted-foreground line-clamp-2 leading-relaxed">
+                            {memory.description}
+                          </p>
+                        )}
                       </div>
 
-                      {/* Memories in Month */}
-                      {grouped[year][month].map((memory, memIdx) => {
-                        // Alternate left & right layout on desktop
-                        const isEven = memIdx % 2 === 0;
-
-                        return (
-                          <motion.div
-                            key={memory.id}
-                            initial={{ opacity: 0, y: 30 }}
-                            whileInView={{ opacity: 1, y: 0 }}
-                            viewport={{ once: true, margin: '-50px' }}
-                            transition={{ duration: 0.5 }}
-                            className={`flex flex-col md:flex-row w-full items-stretch justify-between relative ${
-                              isEven ? 'md:flex-row-reverse' : ''
-                            }`}
-                          >
-                            
-                            {/* Marker dot on the line */}
-                            <div className="absolute left-[13px] md:left-1/2 top-6 w-3 h-3 rounded-full bg-background border-2 border-cyan-500 transform md:-translate-x-1/2 z-10"></div>
-
-                            {/* Card Container */}
-                            <div className="w-full md:w-[45%] pl-10 md:pl-0">
-                              <div className="glass hover:border-cyan-500/30 p-5 rounded-2xl border dark:border-white/5 border-slate-200/80 shadow-md flex flex-col justify-between h-full group transition-all duration-300">
-                                <div className="space-y-3">
-                                  <div className="flex justify-between items-center text-[10px]">
-                                    <span className="text-cyan-500 font-semibold font-mono flex items-center">
-                                      <Clock className="w-3 h-3 mr-1" />
-                                      {memory.date}
-                                    </span>
-                                    {memory.category && (
-                                      <span 
-                                        className="font-bold px-2 py-0.5 rounded-full text-white"
-                                        style={{ backgroundColor: memory.category.color }}
-                                      >
-                                        {memory.category.name}
-                                      </span>
-                                    )}
-                                  </div>
-
-                                  {memory.cover_image && (
-                                    <div className="h-40 w-full rounded-xl overflow-hidden bg-slate-900 border border-white/5 relative">
-                                      <ImageReveal direction="bottom" className="w-full h-full">
-                                        <img 
-                                          src={memory.cover_image} 
-                                          alt={memory.title} 
-                                          style={getCoverImageStyle(memory)}
-                                          className="w-full h-full group-hover:scale-103 transition-transform duration-300"
-                                        />
-                                      </ImageReveal>
-                                      {memory.favorite_flag && (
-                                        <span className="absolute top-2.5 right-2.5 p-1 bg-black/60 rounded-full border border-cyan-500/20 text-cyan-500">
-                                          <Heart className="w-3 h-3 fill-current" />
-                                        </span>
-                                      )}
-                                    </div>
-                                  )}
-
-                                  <div className="space-y-1">
-                                    <h3 className="text-base font-bold font-serif text-foreground group-hover:text-cyan-500 transition-colors">
-                                      {memory.title}
-                                    </h3>
-                                    <p className="text-xs text-muted-foreground leading-relaxed line-clamp-3">
-                                      {memory.description}
-                                    </p>
-                                  </div>
-                                </div>
-
-                                <div className="pt-3.5 mt-4 border-t border-border/20 flex items-center justify-between text-[10px] text-muted-foreground">
-                                  <span className="flex items-center">
-                                    <MapPin className="w-3.5 h-3.5 text-cyan-500 mr-1" />
-                                    {memory.location?.name || 'Everywhere'}
-                                  </span>
-                                  <Link
-                                    href={`/memories?id=${memory.id}`}
-                                    className="text-cyan-500 hover:text-cyan-400 font-semibold flex items-center group/btn"
-                                  >
-                                    <span>Read story</span>
-                                    <ArrowRight className="w-3 h-3 ml-1 group-hover/btn:translate-x-0.5 transition-transform" />
-                                  </Link>
-                                </div>
-                              </div>
-                            </div>
-
-                            {/* Spacing node on the other side on desktop */}
-                            <div className="hidden md:block w-[45%]"></div>
-                          </motion.div>
-                        );
-                      })}
-                    </div>
-                  ))}
+                      <ArrowRight className="hidden sm:block w-4 h-4 text-[var(--deep-blue)] shrink-0 transition-transform group-hover:translate-x-1" />
+                    </Link>
+                  );
+                })}
               </div>
-            ))
-          }
+            </section>
+          ))}
         </div>
       ) : (
-        <div className="text-center p-12 glass rounded-2xl max-w-md mx-auto">
-          <Calendar className="w-10 h-10 text-cyan-500/40 mx-auto mb-3" />
-          <h3 className="text-lg font-serif font-bold text-foreground">Timeline is empty</h3>
-          <p className="text-xs text-muted-foreground mt-1">
-            Log in to the Admin Panel and populate the timeline with memories.
+        <div className="album-card text-center py-14 px-6 rounded-2xl max-w-md mx-auto space-y-2">
+          <Calendar className="w-7 h-7 text-[var(--sky)] mx-auto" />
+          <h3 className="text-lg font-serif font-medium text-foreground">Timeline is empty</h3>
+          <p className="text-xs text-muted-foreground">
+            Add memories from the Admin panel to see them here.
           </p>
         </div>
       )}
     </div>
-    </PageTransition>
+  );
+}
+
+export default function TimelinePage() {
+  return (
+    <AuthGate>
+      <TimelineContent />
+    </AuthGate>
   );
 }

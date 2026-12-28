@@ -1,10 +1,10 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useMemo } from 'react';
 import { MapContainer, TileLayer, Marker, Popup, useMap } from 'react-leaflet';
 import L from 'leaflet';
 import Link from 'next/link';
-import { MapPin, Calendar, Heart, Navigation, ExternalLink } from 'lucide-react';
+import { MapPin, ExternalLink, Layers, ArrowRight } from 'lucide-react';
 
 import 'leaflet/dist/leaflet.css';
 
@@ -17,214 +17,300 @@ interface Memory {
   location: { name: string; latitude: number; longitude: number } | null;
 }
 
-// Controller to handle camera pans programmatically
+type MapStyle = 'google_streets' | 'google_satellite' | 'osm';
+
+const TILE_CONFIG: Record<MapStyle, { label: string; url: string; attribution: string }> = {
+  google_streets: {
+    label: 'Google Maps',
+    url: 'https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}',
+    attribution: '&copy; Google Maps',
+  },
+  google_satellite: {
+    label: 'Satellite',
+    url: 'https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}',
+    attribution: '&copy; Google Satellite',
+  },
+  osm: {
+    label: 'Minimal',
+    url: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
+    attribution: '&copy; OpenStreetMap contributors',
+  },
+};
+
 function ChangeMapView({ center, zoom }: { center: [number, number]; zoom: number }) {
   const map = useMap();
   useEffect(() => {
-    map.setView(center, zoom);
+    map.flyTo(center, zoom, { duration: 0.7 });
   }, [center, zoom, map]);
   return null;
 }
 
+function createPinIcon(isActive: boolean) {
+  const fill = isActive ? '#1D6FA5' : '#7CC4F0';
+  const ring = isActive ? 'rgba(29, 111, 165, 0.25)' : 'rgba(124, 196, 240, 0.35)';
+  return new L.DivIcon({
+    html: `
+      <div style="position:relative;width:30px;height:30px;display:flex;align-items:center;justify-content:center;">
+        <div style="position:absolute;inset:0;border-radius:999px;background:${ring};"></div>
+        <div style="position:relative;width:18px;height:18px;border-radius:999px;background:${fill};border:2.5px solid #ffffff;box-shadow:0 4px 12px rgba(28,25,23,0.28);display:flex;align-items:center;justify-content:center;">
+          <svg xmlns="http://www.w3.org/2000/svg" width="8" height="8" viewBox="0 0 24 24" fill="#ffffff"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>
+        </div>
+      </div>
+    `,
+    className: 'custom-album-pin',
+    iconSize: [30, 30],
+    iconAnchor: [15, 15],
+    popupAnchor: [0, -14],
+  });
+}
+
+function formatShortDate(dateStr: string) {
+  try {
+    const [y, m, d] = dateStr.split('-').map(Number);
+    if (y && m && d) {
+      return new Date(y, m - 1, d).toLocaleDateString('en-US', {
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric',
+      });
+    }
+    return dateStr;
+  } catch {
+    return dateStr;
+  }
+}
+
 export default function MapComponent({ memories }: { memories: Memory[] }) {
-  const [mapCenter, setMapCenter] = useState<[number, number]>([20.5937, 78.9629]); // Default to India center
+  const [mapStyle, setMapStyle] = useState<MapStyle>('google_streets');
+  const [selectedLocName, setSelectedLocName] = useState<string | null>(null);
+  const [mapCenter, setMapCenter] = useState<[number, number]>([25.3407, 74.6313]);
   const [zoom, setZoom] = useState(5);
-  const [locationsList, setLocationsList] = useState<{ id: string; name: string; lat: number; lng: number; count: number }[]>([]);
 
-  useEffect(() => {
-    // Process unique locations and coordinate averages
-    const uniqueLocationsMap = new Map<string, { lat: number; lng: number; count: number; id: string }>();
-    
-    const validMemories = memories.filter(m => m.location && m.location.latitude && m.location.longitude);
+  const validMemories = useMemo(
+    () =>
+      memories.filter(
+        (m) =>
+          m.location &&
+          typeof m.location.latitude === 'number' &&
+          typeof m.location.longitude === 'number'
+      ),
+    [memories]
+  );
 
-    validMemories.forEach(m => {
+  const locationsList = useMemo(() => {
+    const grouped = new Map<
+      string,
+      { name: string; lat: number; lng: number; count: number; latestId: string }
+    >();
+
+    for (const m of validMemories) {
       const loc = m.location!;
-      const key = loc.name;
-      
-      if (uniqueLocationsMap.has(key)) {
-        const existing = uniqueLocationsMap.get(key)!;
+      const existing = grouped.get(loc.name);
+      if (existing) {
         existing.count += 1;
       } else {
-        uniqueLocationsMap.set(key, { 
-          id: m.id,
-          lat: loc.latitude, 
-          lng: loc.longitude, 
-          count: 1 
+        grouped.set(loc.name, {
+          name: loc.name,
+          lat: loc.latitude,
+          lng: loc.longitude,
+          count: 1,
+          latestId: m.id,
         });
       }
-    });
-
-    const list: any[] = [];
-    uniqueLocationsMap.forEach((val, key) => {
-      list.push({
-        id: val.id,
-        name: key,
-        lat: val.lat,
-        lng: val.lng,
-        count: val.count
-      });
-    });
-
-    setLocationsList(list);
-
-    // Center map around average coordinates
-    if (list.length > 0) {
-      const sumLat = list.reduce((acc, curr) => acc + curr.lat, 0);
-      const sumLng = list.reduce((acc, curr) => acc + curr.lng, 0);
-      setMapCenter([sumLat / list.length, sumLng / list.length]);
-      setZoom(4);
     }
-  }, [memories]);
+    return Array.from(grouped.values());
+  }, [validMemories]);
 
-  // Premium Glowing Custom Leaflet Icon
-  const createCustomIcon = (color: string) => {
-    return new L.DivIcon({
-      html: `
-        <div class="relative flex items-center justify-center" style="width: 32px; height: 32px;">
-          <div class="absolute w-8 h-8 rounded-full animate-ping" style="background-color: ${color}25;"></div>
-          <div class="absolute w-6 h-6 rounded-full" style="background-color: ${color}45;"></div>
-          <div class="relative w-4 h-4 rounded-full border border-white flex items-center justify-center text-white shadow-lg" style="background: linear-gradient(135deg, ${color} 0%, #1e1b4b 100%);">
-            <svg xmlns="http://www.w3.org/2000/svg" width="6" height="6" viewBox="0 0 24 24" fill="currentColor"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>
-          </div>
-        </div>
-      `,
-      className: 'custom-marker-icon',
-      iconSize: [32, 32],
-      iconAnchor: [16, 16],
-      popupAnchor: [0, -10]
-    });
+  // Center map on the saved locations initially
+  useEffect(() => {
+    if (locationsList.length === 0) return;
+    if (locationsList.length === 1) {
+      setMapCenter([locationsList[0].lat, locationsList[0].lng]);
+      setZoom(12);
+    } else {
+      const avgLat = locationsList.reduce((sum, l) => sum + l.lat, 0) / locationsList.length;
+      const avgLng = locationsList.reduce((sum, l) => sum + l.lng, 0) / locationsList.length;
+      setMapCenter([avgLat, avgLng]);
+      setZoom(6);
+    }
+  }, [locationsList]);
+
+  const handleSelectLocation = (loc: { name: string; lat: number; lng: number }) => {
+    setSelectedLocName(loc.name);
+    setMapCenter([loc.lat, loc.lng]);
+    setZoom(14);
   };
 
-  const handleLocationClick = (lat: number, lng: number) => {
-    setMapCenter([lat, lng]);
-    setZoom(12);
-  };
+  const activeTile = TILE_CONFIG[mapStyle];
 
   return (
-    <div className="flex flex-col lg:flex-row gap-6 h-[550px]">
-      
-      {/* Side Panel showing locations list */}
-      <div className="w-full lg:w-[280px] glass p-5 rounded-2xl border dark:border-white/5 border-slate-200/80 flex flex-col justify-between overflow-y-auto max-h-[300px] lg:max-h-full">
+    <div className="flex flex-col-reverse lg:flex-row gap-5">
+      {/* Side Panel: Visited Landmarks */}
+      <aside className="w-full lg:w-[290px] album-card p-5 rounded-2xl flex flex-col justify-between gap-4 max-h-[340px] lg:max-h-[560px] overflow-y-auto shrink-0">
         <div className="space-y-4">
-          <div className="flex items-center space-x-1.5 text-cyan-500">
-            <Navigation className="w-4.5 h-4.5" />
-            <span className="text-xs uppercase font-bold tracking-wider">Coordinates Vault</span>
-          </div>
-          
           <div className="space-y-1">
-            <h2 className="text-lg font-serif font-bold text-foreground">Visited Landmarks</h2>
-            <p className="text-[11px] text-muted-foreground">
-              Vasu & Mini have marked {locationsList.length} unique coordinates on their journey map.
+            <span className="text-[10px] uppercase font-semibold tracking-[0.2em] text-[var(--deep-blue)] block">
+              Saved Places
+            </span>
+            <h2 className="text-xl font-serif font-medium text-foreground">
+              Visited Landmarks
+            </h2>
+            <p className="text-xs text-muted-foreground">
+              {locationsList.length} {locationsList.length === 1 ? 'place' : 'places'} pinned across {validMemories.length}{' '}
+              {validMemories.length === 1 ? 'memory' : 'memories'}.
             </p>
           </div>
 
-          <div className="space-y-2 pt-2">
+          <div className="space-y-1.5">
             {locationsList.length > 0 ? (
-              locationsList.map(loc => (
-                <button
-                  key={loc.name}
-                  onClick={() => handleLocationClick(loc.lat, loc.lng)}
-                  className="w-full flex items-center justify-between p-2.5 rounded-xl hover:bg-muted/40 text-left text-xs transition-colors border border-transparent hover:border-border/30 group"
-                >
-                  <div className="flex items-center space-x-2">
-                    <MapPin className="w-3.5 h-3.5 text-cyan-500 group-hover:scale-110 transition-transform" />
-                    <span className="font-semibold text-foreground truncate max-w-[150px]">{loc.name}</span>
+              locationsList.map((loc) => {
+                const isSelected = selectedLocName === loc.name;
+                const gmapsUrl = `https://www.google.com/maps?q=${loc.lat},${loc.lng}`;
+                return (
+                  <div
+                    key={loc.name}
+                    className={`rounded-xl p-2.5 flex items-center justify-between gap-2 transition-colors ${
+                      isSelected ? 'bg-[var(--ice)]' : 'hover:bg-muted/70'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => handleSelectLocation(loc)}
+                      className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer"
+                    >
+                      <MapPin className="w-4 h-4 text-[var(--deep-blue)] shrink-0" />
+                      <div className="min-w-0">
+                        <span className="text-xs font-medium text-foreground block truncate">
+                          {loc.name}
+                        </span>
+                        <span className="text-[10px] text-muted-foreground">
+                          {loc.count} {loc.count === 1 ? 'memory' : 'memories'}
+                        </span>
+                      </div>
+                    </button>
+
+                    <a
+                      href={gmapsUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="p-2 rounded-lg text-muted-foreground hover:text-[var(--deep-blue)] hover:bg-card transition-colors shrink-0"
+                      title="Open in Google Maps"
+                      aria-label={`Open ${loc.name} in Google Maps`}
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                    </a>
                   </div>
-                  <span className="px-1.5 py-0.5 rounded-md bg-cyan-500/10 text-cyan-500 font-mono text-[9px] font-bold">
-                    {loc.count} stories
-                  </span>
-                </button>
-              ))
+                );
+              })
             ) : (
-              <p className="text-xs text-muted-foreground italic">No marked locations yet.</p>
+              <p className="text-xs text-muted-foreground">
+                No locations added yet. Add a place (or paste a Google Maps link) in the Admin panel.
+              </p>
             )}
           </div>
         </div>
 
-        {locationsList.length > 0 && (
-          <div className="pt-4 border-t border-border/30 text-[10px] text-muted-foreground flex justify-between items-center">
-            <span>Global coverage active</span>
-            <span className="text-cyan-500 animate-pulse font-bold">•</span>
-          </div>
-        )}
-      </div>
+        <Link
+          href="/admin"
+          className="text-xs font-medium text-[var(--deep-blue)] hover:underline inline-flex items-center gap-1 pt-3 border-t border-border"
+        >
+          <span>Add location in Admin</span>
+          <ArrowRight className="w-3.5 h-3.5" />
+        </Link>
+      </aside>
 
-      {/* Map container rendering OSM */}
-      <div className="flex-1 glass p-2 rounded-2xl border dark:border-white/5 border-slate-200/80 shadow-2xl relative overflow-hidden h-full">
-        <MapContainer 
-          center={mapCenter} 
-          zoom={zoom} 
+      {/* Map Container */}
+      <div className="flex-1 album-card rounded-2xl overflow-hidden relative h-[390px] sm:h-[480px] lg:h-[560px]">
+        {/* Map Style Switcher */}
+        <div className="absolute top-3 right-3 z-[400] flex items-center gap-1 p-1 rounded-full bg-card/95 backdrop-blur-md border border-black/[0.06] dark:border-white/[0.1] shadow-md">
+          <Layers className="w-3.5 h-3.5 text-muted-foreground ml-2 mr-0.5 hidden sm:block" />
+          {(Object.keys(TILE_CONFIG) as MapStyle[]).map((key) => (
+            <button
+              key={key}
+              type="button"
+              onClick={() => setMapStyle(key)}
+              className={`px-2.5 sm:px-3 py-1 rounded-full text-[11px] font-medium transition-colors cursor-pointer ${
+                mapStyle === key
+                  ? 'bg-[var(--ice)] text-[var(--deep-blue)]'
+                  : 'text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              {TILE_CONFIG[key].label}
+            </button>
+          ))}
+        </div>
+
+        <MapContainer
+          center={mapCenter}
+          zoom={zoom}
           scrollWheelZoom={true}
+          className="w-full h-full"
         >
           <ChangeMapView center={mapCenter} zoom={zoom} />
-          
+
           <TileLayer
-            attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-            url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-            className="map-tiles-dark"
+            key={mapStyle}
+            attribution={activeTile.attribution}
+            url={activeTile.url}
+            maxZoom={20}
           />
 
-          {memories
-            .filter(m => m.location && m.location.latitude && m.location.longitude)
-            .map(memory => {
-              const loc = memory.location!;
-              const catColor = memory.category?.color || '#06b6d4';
-              
-              return (
-                <Marker 
-                  key={memory.id} 
-                  position={[loc.latitude, loc.longitude]}
-                  icon={createCustomIcon(catColor)}
-                >
-                  <Popup>
-                    <div className="p-3 space-y-2 flex flex-col">
-                      {memory.cover_image && (
-                        <img 
-                          src={memory.cover_image} 
-                          alt={memory.title} 
-                          className="w-full h-24 object-cover rounded-lg border border-white/10"
-                        />
-                      )}
-                      
-                      <div className="space-y-1">
-                        <div className="flex items-center justify-between text-[9px] font-bold text-cyan-500">
-                          <span className="font-mono">{memory.date}</span>
-                          {memory.category && (
-                            <span 
-                              className="px-1.5 py-0.2 rounded-full text-white text-[7px]"
-                              style={{ backgroundColor: memory.category.color }}
-                            >
-                              {memory.category.name}
-                            </span>
-                          )}
-                        </div>
-                        <h4 className="text-xs font-bold dark:text-white text-slate-800 line-clamp-1">{memory.title}</h4>
-                      </div>
- 
-                      <Link 
-                        href={`/memories?id=${memory.id}`}
-                        className="mt-1 flex items-center justify-center space-x-1 py-1 px-3 bg-gradient-to-r from-cyan-500 to-sky-500 hover:opacity-90 text-white rounded-lg text-[10px] font-semibold transition-all border-none"
-                      >
-                        <span>Recall story</span>
-                        <ExternalLink className="w-2.5 h-2.5" />
-                      </Link>
+          {validMemories.map((memory) => {
+            const loc = memory.location!;
+            const gmapsUrl = `https://www.google.com/maps?q=${loc.latitude},${loc.longitude}`;
+            return (
+              <Marker
+                key={memory.id}
+                position={[loc.latitude, loc.longitude]}
+                icon={createPinIcon(selectedLocName === loc.name)}
+              >
+                <Popup>
+                  <div className="p-2.5 space-y-2.5 flex flex-col">
+                    {memory.cover_image && (
+                      <img
+                        src={memory.cover_image}
+                        alt={memory.title}
+                        className="w-full h-28 object-cover rounded-lg"
+                        style={{ objectPosition: '50% 20%' }}
+                      />
+                    )}
+                    <div className="space-y-0.5 px-0.5">
+                      <span className="text-[10px] font-medium text-[var(--deep-blue)] tabular-nums block">
+                        {formatShortDate(memory.date)}
+                      </span>
+                      <h4 className="text-sm font-serif font-medium text-foreground line-clamp-1">
+                        {memory.title}
+                      </h4>
+                      <span className="text-[10px] text-muted-foreground block truncate">
+                        {loc.name}
+                      </span>
                     </div>
-                  </Popup>
-                </Marker>
-              );
-            })}
+
+                    <div className="flex items-center gap-1.5 pt-0.5">
+                      <Link
+                        href={`/memories/${memory.id}`}
+                        className="flex-1 album-btn-primary text-center py-1.5 px-2.5 rounded-full text-[11px] font-medium"
+                      >
+                        Open memory
+                      </Link>
+                      <a
+                        href={gmapsUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="album-btn-secondary py-1.5 px-2.5 rounded-full text-[11px] font-medium inline-flex items-center gap-1"
+                        title="Open in Google Maps"
+                      >
+                        <span>Maps</span>
+                        <ExternalLink className="w-3 h-3" />
+                      </a>
+                    </div>
+                  </div>
+                </Popup>
+              </Marker>
+            );
+          })}
         </MapContainer>
       </div>
-
-      <style jsx global>{`
-        /* Make leaflet map tiles dark and cinematic based on active theme */
-        .map-tiles-dark {
-          filter: sepia(10%) hue-rotate(180deg) brightness(100%);
-        }
-        .dark .map-tiles-dark {
-          filter: invert(90%) hue-rotate(195deg) brightness(85%) contrast(110%);
-        }
-      `}</style>
     </div>
   );
 }

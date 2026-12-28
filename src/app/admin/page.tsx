@@ -422,6 +422,40 @@ export default function AdminPage() {
   const [locName, setLocName] = useState('');
   const [locLat, setLocLat] = useState('');
   const [locLng, setLocLng] = useState('');
+  const [locGmapsLink, setLocGmapsLink] = useState('');
+  const [locParseMsg, setLocParseMsg] = useState<string | null>(null);
+
+  // Extracts lat/lng automatically from Google Maps URLs or "lat, lng" text
+  const handleParseGmapsLink = (raw: string) => {
+    setLocGmapsLink(raw);
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      setLocParseMsg(null);
+      return;
+    }
+
+    // 1. Exact pin coords: !3dLAT!4dLNG
+    const pinMatch = trimmed.match(/!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/);
+    // 2. Viewport coords: @LAT,LNG
+    const atMatch = trimmed.match(/@(-?\d+\.\d+),\s*(-?\d+\.\d+)/);
+    // 3. Query param coords: ?q=LAT,LNG or query=LAT,LNG or ll=LAT,LNG
+    const qMatch = trimmed.match(/[?&](?:q|query|ll)=(-?\d+\.\d+),\s*(-?\d+\.\d+)/);
+    // 4. Plain "LAT, LNG" paste
+    const plainMatch = trimmed.match(/^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$/);
+
+    const match = pinMatch || qMatch || atMatch || plainMatch;
+    if (match) {
+      const lat = parseFloat(match[1]);
+      const lng = parseFloat(match[2]);
+      if (lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180) {
+        setLocLat(lat.toFixed(6));
+        setLocLng(lng.toFixed(6));
+        setLocParseMsg(`Coordinates detected: ${lat.toFixed(5)}, ${lng.toFixed(5)}`);
+        return;
+      }
+    }
+    setLocParseMsg('Paste a full Google Maps URL (with @lat,lng) or plain "lat, lng".');
+  };
 
   // Tags Form States
   const [tagName, setTagName] = useState('');
@@ -637,6 +671,8 @@ export default function AdminPage() {
       setLocName('');
       setLocLat('');
       setLocLng('');
+      setLocGmapsLink('');
+      setLocParseMsg(null);
       loadAllData();
     } catch (err: any) {
       setErrorMsg(err.message || 'Failed to save location.');
@@ -1315,24 +1351,25 @@ export default function AdminPage() {
   if (!sessionChecked) {
     return (
       <div className="flex-1 flex flex-col items-center justify-center min-h-[60vh]">
-        <div className="w-12 h-12 border-t-2 border-cyan-500 border-r-2 border-r-transparent rounded-full animate-spin mb-3"></div>
-        <p className="text-xs text-muted-foreground">Authenticating admin portal...</p>
+        <div className="w-8 h-8 border-2 border-[var(--ice)] border-t-[var(--sky)] rounded-full animate-spin mb-3"></div>
+        <p className="text-xs text-muted-foreground">Authenticating admin portal…</p>
       </div>
     );
   }
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-4 gap-6 py-4 items-stretch">
+    <div className="w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 sm:pt-8 pb-20">
+      <div className="grid grid-cols-1 lg:grid-cols-4 gap-6 items-start">
       
       {/* Sidebar admin panel navigation */}
-      <div className="lg:col-span-1 glass p-5 rounded-2xl border dark:border-white/5 border-slate-200/80 space-y-4 flex flex-col justify-between max-h-[350px] lg:max-h-full">
-        <div className="space-y-6">
-          <div className="border-b border-border/30 pb-3 flex items-center justify-between">
-            <span className="text-xs uppercase font-extrabold text-cyan-500 tracking-wider">Control Panel</span>
-            <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse"></span>
+      <div className="lg:col-span-1 album-card p-4 sm:p-5 rounded-2xl space-y-4 flex flex-col justify-between lg:sticky lg:top-24">
+        <div className="space-y-4">
+          <div className="border-b border-border pb-3 flex items-center justify-between">
+            <span className="text-[11px] uppercase font-semibold text-[var(--deep-blue)] tracking-[0.2em]">Admin Panel</span>
+            <span className="h-2 w-2 rounded-full bg-[var(--sky)]"></span>
           </div>
 
-          <div className="flex flex-col space-y-1.5">
+          <div className="flex lg:flex-col gap-1.5 overflow-x-auto lg:overflow-x-visible no-scrollbar pb-1 lg:pb-0">
             {[
               { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
               { id: 'memories', label: 'Manage Memories', icon: FileText },
@@ -1352,14 +1389,14 @@ export default function AdminPage() {
                     setActiveTab(tab.id as any);
                     setErrorMsg(null);
                   }}
-                  className={`flex items-center space-x-2.5 px-3.5 py-2.5 rounded-xl text-xs font-semibold text-left transition-all ${
+                  className={`shrink-0 flex items-center space-x-2.5 px-3.5 py-2.5 min-h-[42px] rounded-xl text-xs font-medium text-left transition-colors cursor-pointer ${
                     activeTab === tab.id
-                      ? 'bg-gradient-to-r from-cyan-500/10 to-sky-500/10 text-cyan-500 border border-cyan-500/20 shadow-sm'
-                      : 'text-muted-foreground hover:text-foreground hover:bg-muted/30 border border-transparent'
+                      ? 'bg-[var(--ice)] text-[var(--deep-blue)]'
+                      : 'text-muted-foreground hover:text-foreground hover:bg-muted/60'
                   }`}
                 >
-                  <Icon className="w-4.5 h-4.5" />
-                  <span>{tab.label}</span>
+                  <Icon className="w-4 h-4 shrink-0" />
+                  <span className="whitespace-nowrap">{tab.label}</span>
                 </button>
               );
             })}
@@ -1368,19 +1405,19 @@ export default function AdminPage() {
 
         <button
           onClick={handleLogout}
-          className="flex items-center space-x-2.5 px-3.5 py-2.5 rounded-xl text-xs font-semibold text-cyan-500 hover:bg-cyan-500/10 transition-all text-left mt-4"
+          className="flex items-center space-x-2.5 px-3.5 py-2.5 min-h-[42px] rounded-xl text-xs font-medium text-[var(--deep-blue)] hover:bg-[var(--ice)]/70 transition-colors text-left cursor-pointer"
         >
-          <LogOut className="w-4.5 h-4.5" />
-          <span>Secure Signout</span>
+          <LogOut className="w-4 h-4 shrink-0" />
+          <span>Sign out</span>
         </button>
       </div>
 
       {/* Main Admin Contents view */}
-      <div className="lg:col-span-3 glass p-6 md:p-8 rounded-3xl border dark:border-white/5 border-slate-200/80 shadow-2xl relative space-y-6">
+      <div className="lg:col-span-3 album-card p-5 sm:p-7 md:p-8 rounded-3xl relative space-y-6 min-w-0">
         
         {errorMsg && (
-          <div className="p-4 bg-cyan-500/10 border border-cyan-500/20 text-cyan-500 rounded-xl text-xs flex items-center space-x-2">
-            <AlertCircle className="w-5 h-5 flex-shrink-0" />
+          <div className="p-4 bg-rose-500/10 border border-rose-500/20 text-rose-700 dark:text-rose-300 rounded-xl text-xs flex items-center space-x-2">
+            <AlertCircle className="w-4 h-4 flex-shrink-0" />
             <span>{errorMsg}</span>
           </div>
         )}
@@ -2725,57 +2762,78 @@ export default function AdminPage() {
         {activeTab === 'locations' && (
           <div className="space-y-6">
             <div className="space-y-1">
-              <h2 className="text-2xl font-serif font-bold text-foreground">Manage Coordinates</h2>
-              <p className="text-xs text-muted-foreground">Add geographic markers for maps (Latitude and Longitude values).</p>
+              <h2 className="text-2xl font-serif font-medium text-foreground">Manage Places</h2>
+              <p className="text-xs text-muted-foreground">
+                Paste any Google Maps link (or enter Latitude &amp; Longitude) to pin where a memory was captured.
+              </p>
             </div>
 
             {/* Create Location Form */}
-            <form onSubmit={handleCreateLocation} className="grid grid-cols-1 md:grid-cols-4 gap-3 p-4 bg-slate-100/40 dark:bg-black/20 rounded-2xl border dark:border-white/5 border-slate-200/80">
+            <form onSubmit={handleCreateLocation} className="grid grid-cols-1 md:grid-cols-4 gap-3.5 p-5 bg-muted/45 rounded-2xl border border-border">
+              {/* Google Maps Link Auto-Fill */}
+              <div className="space-y-1 md:col-span-4">
+                <label className="text-[10px] text-[var(--deep-blue)] uppercase font-semibold tracking-wider">
+                  Paste Google Maps Link (auto-fills coordinates)
+                </label>
+                <input
+                  type="text"
+                  value={locGmapsLink}
+                  onChange={(e) => handleParseGmapsLink(e.target.value)}
+                  className="w-full min-h-[42px] px-3.5 py-2 bg-card border border-border focus:border-[var(--deep-blue)] rounded-xl text-xs outline-none text-foreground"
+                  placeholder="https://www.google.com/maps/place/.../@25.3407,74.6313,17z  or  25.3407, 74.6313"
+                />
+                {locParseMsg && (
+                  <p className={`text-[11px] pt-0.5 ${locParseMsg.startsWith('Coordinates detected') ? 'text-[var(--deep-blue)] font-medium' : 'text-muted-foreground'}`}>
+                    {locParseMsg}
+                  </p>
+                )}
+              </div>
+
               <div className="space-y-1 md:col-span-2">
-                <label className="text-[10px] text-muted-foreground uppercase font-bold tracking-wider">Location Name</label>
+                <label className="text-[10px] text-muted-foreground uppercase font-semibold tracking-wider">Location Name</label>
                 <input
                   type="text"
                   required
                   value={locName}
                   onChange={(e) => setLocName(e.target.value)}
-                  className="w-full px-3.5 py-2 bg-slate-100/60 dark:bg-black/25 border border-slate-200/80 dark:border-border/40 focus:border-cyan-500 rounded-xl text-xs outline-none text-foreground"
-                  placeholder="e.g. Taj Mahal, New Delhi"
+                  className="w-full min-h-[42px] px-3.5 py-2 bg-card border border-border focus:border-[var(--deep-blue)] rounded-xl text-xs outline-none text-foreground"
+                  placeholder="e.g. Panna Dhay Circle, Bhilwara"
                 />
               </div>
 
               <div className="space-y-1">
-                <label className="text-[10px] text-muted-foreground uppercase font-bold tracking-wider">Latitude</label>
+                <label className="text-[10px] text-muted-foreground uppercase font-semibold tracking-wider">Latitude</label>
                 <input
                   type="number"
                   step="0.000001"
                   required
                   value={locLat}
                   onChange={(e) => setLocLat(e.target.value)}
-                  className="w-full px-3.5 py-2 bg-slate-100/60 dark:bg-black/25 border border-slate-200/80 dark:border-border/40 focus:border-cyan-500 rounded-xl text-xs outline-none font-mono text-foreground"
-                  placeholder="27.1751"
+                  className="w-full min-h-[42px] px-3.5 py-2 bg-card border border-border focus:border-[var(--deep-blue)] rounded-xl text-xs outline-none font-mono text-foreground"
+                  placeholder="25.3407"
                 />
               </div>
 
               <div className="space-y-1">
-                <label className="text-[10px] text-muted-foreground uppercase font-bold tracking-wider">Longitude</label>
+                <label className="text-[10px] text-muted-foreground uppercase font-semibold tracking-wider">Longitude</label>
                 <input
                   type="number"
                   step="0.000001"
                   required
                   value={locLng}
                   onChange={(e) => setLocLng(e.target.value)}
-                  className="w-full px-3.5 py-2 bg-slate-100/60 dark:bg-black/25 border border-slate-200/80 dark:border-border/40 focus:border-cyan-500 rounded-xl text-xs outline-none font-mono text-foreground"
-                  placeholder="78.0421"
+                  className="w-full min-h-[42px] px-3.5 py-2 bg-card border border-border focus:border-[var(--deep-blue)] rounded-xl text-xs outline-none font-mono text-foreground"
+                  placeholder="74.6313"
                 />
               </div>
 
-              <div className="md:col-span-4 flex justify-end">
+              <div className="md:col-span-4 flex justify-end pt-1">
                 <button
                   type="submit"
                   disabled={actionLoading}
-                  className="px-5 py-2 bg-cyan-500 hover:bg-cyan-400 text-white text-xs font-bold rounded-xl transition-all cursor-pointer"
+                  className="album-btn-primary min-h-[42px] px-6 text-xs font-medium rounded-full cursor-pointer"
                 >
-                  Add Coordinate Landmark
+                  Save Place
                 </button>
               </div>
             </form>
@@ -2783,22 +2841,33 @@ export default function AdminPage() {
             {/* Locations list */}
             <div className="space-y-2">
               {locations.map(loc => (
-                <div key={loc.id} className="flex items-center justify-between p-3 rounded-xl bg-black/5 dark:bg-black/10 border border-border/10">
-                  <div className="flex items-center space-x-4">
-                    <MapPin className="w-4 h-4 text-cyan-500" />
-                    <div>
-                      <span className="text-xs font-bold text-foreground block">{loc.name}</span>
-                      <span className="text-[9px] text-muted-foreground font-mono">
-                        LAT: {loc.latitude} | LNG: {loc.longitude}
+                <div key={loc.id} className="flex items-center justify-between gap-3 p-3.5 rounded-xl bg-muted/40 border border-border">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <MapPin className="w-4 h-4 text-[var(--deep-blue)] shrink-0" />
+                    <div className="min-w-0">
+                      <span className="text-xs font-semibold text-foreground block truncate">{loc.name}</span>
+                      <span className="text-[10px] text-muted-foreground font-mono">
+                        {loc.latitude}, {loc.longitude}
                       </span>
                     </div>
                   </div>
-                  <button
-                    onClick={() => handleDeleteLocation(loc.id)}
-                    className="p-1 hover:bg-cyan-500/10 text-cyan-500 rounded transition-colors cursor-pointer"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <a
+                      href={`https://www.google.com/maps?q=${loc.latitude},${loc.longitude}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="px-3 py-1.5 rounded-full bg-[var(--ice)] text-[var(--deep-blue)] text-[10px] font-medium hover:opacity-85 transition-opacity"
+                    >
+                      Google Maps ↗
+                    </a>
+                    <button
+                      onClick={() => handleDeleteLocation(loc.id)}
+                      className="p-2 hover:bg-rose-500/10 text-muted-foreground hover:text-rose-600 rounded-lg transition-colors cursor-pointer"
+                      aria-label={`Delete ${loc.name}`}
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>
@@ -3038,6 +3107,7 @@ export default function AdminPage() {
         onSave={editorOnSaveCallback}
         fileName={editorFileName}
       />
+      </div>
     </div>
   );
 }

@@ -6,7 +6,6 @@ import { usePathname } from 'next/navigation';
 import { useTheme } from './ThemeProvider';
 import { supabase } from '@/utils/supabase';
 import { motion, AnimatePresence } from 'framer-motion';
-import MagneticButton from './MagneticButton';
 import {
   Heart, Menu, X, Sun, Moon, Lock, LayoutDashboard,
   Camera, Calendar, MapPin, BarChart2, BookOpen
@@ -18,9 +17,9 @@ export default function Navbar() {
   const [scrolled, setScrolled] = useState(false);
   const [hidden, setHidden] = useState(false);
   const lastScrollY = useRef(0);
+  const pushedMenuHistory = useRef(false);
   const pathname = usePathname();
   const { theme, toggleTheme } = useTheme();
-  const navRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
     const checkUser = async () => {
@@ -32,29 +31,62 @@ export default function Navbar() {
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
       setIsAdmin(!!session);
     });
-
-    return () => {
-      subscription.unsubscribe();
-    };
+    return () => subscription.unsubscribe();
   }, []);
 
-  // Scroll-aware navbar: hide on scroll down, show on scroll up
   useEffect(() => {
     const handleScroll = () => {
-      const currentScrollY = window.scrollY;
-      setScrolled(currentScrollY > 24);
-
-      if (currentScrollY > lastScrollY.current && currentScrollY > 240) {
-        setHidden(true);
-      } else {
-        setHidden(false);
+      const y = window.scrollY;
+      setScrolled(y > 24);
+      if (!isOpen) {
+        setHidden(y > lastScrollY.current && y > 260);
       }
-      lastScrollY.current = currentScrollY;
+      lastScrollY.current = y;
     };
-
     window.addEventListener('scroll', handleScroll, { passive: true });
     return () => window.removeEventListener('scroll', handleScroll);
-  }, []);
+  }, [isOpen]);
+
+  // Close mobile menu on route change
+  useEffect(() => {
+    setIsOpen(false);
+  }, [pathname]);
+
+  // Lock background scroll & support browser Back button while full-screen mobile menu is open
+  useEffect(() => {
+    if (!isOpen) {
+      if (pushedMenuHistory.current) {
+        pushedMenuHistory.current = false;
+      }
+      return;
+    }
+
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    window.history.pushState({ mobileMenuOpen: true }, '');
+    pushedMenuHistory.current = true;
+
+    const handlePopState = () => {
+      pushedMenuHistory.current = false;
+      setIsOpen(false);
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('popstate', handlePopState);
+    };
+  }, [isOpen]);
+
+  const closeMenu = () => {
+    if (pushedMenuHistory.current && window.history.state?.mobileMenuOpen) {
+      pushedMenuHistory.current = false;
+      window.history.back();
+    } else {
+      setIsOpen(false);
+    }
+  };
 
   const navLinks = [
     { href: '/', label: 'Home', icon: Heart },
@@ -65,287 +97,245 @@ export default function Navbar() {
     { href: '/scrapbook', label: 'Scrapbook', icon: BookOpen },
   ];
 
-  const menuVariants = {
-    closed: { opacity: 0, scale: 0.96, y: -14 },
-    open: {
-      opacity: 1, scale: 1, y: 0,
-      transition: { duration: 0.35, ease: [0.16, 1, 0.3, 1] as [number, number, number, number] }
-    },
-    exit: {
-      opacity: 0, scale: 0.96, y: -12,
-      transition: { duration: 0.25, ease: [0.16, 1, 0.3, 1] as [number, number, number, number] }
-    }
-  };
-
-  const linkVariants = {
-    closed: { opacity: 0, x: -14 },
-    open: (i: number) => ({
-      opacity: 1, x: 0,
-      transition: { delay: 0.05 + i * 0.045, duration: 0.35, ease: [0.16, 1, 0.3, 1] as [number, number, number, number] }
-    })
-  };
+  const isHome = pathname === '/';
 
   return (
     <>
-    <nav
-      ref={navRef}
-      className={`fixed top-0 left-0 right-0 z-50 w-full px-3 sm:px-6 pt-3 sm:pt-4 transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-        hidden ? '-translate-y-full' : 'translate-y-0'
-      }`}
-    >
-      <div
-        className={`mx-auto max-w-6xl rounded-full px-3 sm:px-4 py-2 flex items-center justify-between transition-all duration-500 ${
-          scrolled
-            ? 'glass-ultra'
-            : 'bg-white/55 dark:bg-[#0b1729]/50 backdrop-blur-xl border border-white/80 dark:border-sky-200/12 shadow-[0_10px_35px_-18px_rgba(14,116,178,0.18)]'
+      <nav
+        className={`fixed top-0 left-0 right-0 z-50 w-full px-3 sm:px-6 pt-3 transition-transform duration-300 ${
+          hidden ? '-translate-y-full' : 'translate-y-0'
         }`}
       >
-        {/* Brand Logo */}
-        <MagneticButton strength={0.12}>
-          <Link href="/" className="flex items-center gap-2.5 pl-1 pr-2 group">
-            <div className="relative flex items-center justify-center w-8 h-8 rounded-full bg-gradient-to-br from-sky-400 via-cyan-400 to-sky-600 text-white shadow-[0_6px_18px_-4px_rgba(14,165,233,0.55)] group-hover:scale-105 transition-transform duration-300">
+        <div
+          className={`mx-auto max-w-6xl rounded-full px-3 sm:px-4 py-2 flex items-center justify-between transition-all duration-300 ${
+            scrolled || !isHome
+              ? 'bg-white/68 dark:bg-[#131211]/62 backdrop-blur-xl backdrop-saturate-150 border border-white/70 dark:border-white/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.85),0_10px_30px_-14px_rgba(28,25,23,0.22)] md:bg-card/94 md:border-black/[0.06] md:dark:border-white/[0.1] md:shadow-[0_8px_28px_-14px_rgba(28,25,23,0.16)]'
+              : 'bg-white/62 dark:bg-[#131211]/58 backdrop-blur-xl backdrop-saturate-150 border border-white/65 dark:border-white/18 shadow-[inset_0_1px_0_rgba(255,255,255,0.82),0_10px_28px_-12px_rgba(28,25,23,0.24)] md:bg-card/92 md:border-black/[0.06] md:dark:border-white/[0.1] md:shadow-[0_6px_22px_-12px_rgba(28,25,23,0.2)]'
+          }`}
+        >
+          {/* Brand */}
+          <Link href="/" className="flex items-center gap-2.5 pl-1 pr-2 min-h-[40px] group">
+            <span className="flex items-center justify-center w-8 h-8 rounded-full bg-[var(--sky)] text-[#0E2433] transition-transform duration-200 group-hover:scale-105">
               <Heart className="w-3.5 h-3.5 fill-current" />
-            </div>
-            <span className="font-serif text-lg sm:text-[19px] font-semibold tracking-tight text-slate-900 dark:text-sky-50 whitespace-nowrap">
-              Vasu <span className="text-sky-500 dark:text-sky-300 font-normal">&amp;</span> Mini
+            </span>
+            <span className="font-serif text-lg font-medium tracking-tight text-foreground whitespace-nowrap">
+              Vasu &amp; Mini
             </span>
           </Link>
-        </MagneticButton>
 
-        {/* Desktop Navigation Links */}
-        <div className="hidden lg:flex items-center gap-0.5 p-1 rounded-full bg-sky-50/70 dark:bg-white/[0.04] border border-white/70 dark:border-white/[0.06]">
-          {navLinks.map((link) => {
-            const isActive = pathname === link.href;
-            const Icon = link.icon;
-            return (
-              <Link
-                key={link.href}
-                href={link.href}
-                className={`relative flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-[13px] font-medium transition-colors duration-300 ${
-                  isActive
-                    ? 'text-sky-700 dark:text-sky-200'
-                    : 'text-slate-600 hover:text-slate-900 dark:text-sky-100/65 dark:hover:text-sky-50'
-                }`}
-              >
-                {isActive && (
-                  <motion.span
-                    layoutId="navbar-active-pill"
-                    transition={{ type: 'spring', stiffness: 380, damping: 32 }}
-                    className="absolute inset-0 rounded-full bg-white dark:bg-sky-400/15 shadow-[0_4px_14px_-4px_rgba(14,116,178,0.18)] border border-sky-100/90 dark:border-sky-300/20"
-                  />
-                )}
-                <Icon className={`relative z-10 w-3.5 h-3.5 ${isActive ? 'text-sky-500 dark:text-sky-300' : 'opacity-65'}`} />
-                <span className="relative z-10">{link.label}</span>
-              </Link>
-            );
-          })}
-        </div>
+          {/* Desktop Links (unchanged) */}
+          <div className="hidden lg:flex items-center gap-0.5 p-1 rounded-full bg-muted/60">
+            {navLinks.map((link) => {
+              const isActive =
+                link.href === '/' ? pathname === '/' : pathname.startsWith(link.href);
+              const Icon = link.icon;
+              return (
+                <Link
+                  key={link.href}
+                  href={link.href}
+                  className={`relative flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-[13px] font-medium transition-colors ${
+                    isActive
+                      ? 'text-[var(--deep-blue)]'
+                      : 'text-muted-foreground hover:text-foreground'
+                  }`}
+                >
+                  {isActive && (
+                    <motion.span
+                      layoutId="nav-active-pill"
+                      transition={{ type: 'spring', stiffness: 400, damping: 34 }}
+                      className="absolute inset-0 rounded-full bg-[var(--ice)]"
+                    />
+                  )}
+                  <Icon className="relative z-10 w-3.5 h-3.5 opacity-75" />
+                  <span className="relative z-10">{link.label}</span>
+                </Link>
+              );
+            })}
+          </div>
 
-        {/* Tablet Navigation Links (md only) */}
-        <div className="hidden md:flex lg:hidden items-center gap-0.5">
-          {navLinks.map((link) => {
-            const isActive = pathname === link.href;
-            return (
-              <Link
-                key={link.href}
-                href={link.href}
-                className={`px-2.5 py-1.5 rounded-full text-xs font-medium transition-colors ${
-                  isActive
-                    ? 'bg-white dark:bg-sky-400/15 text-sky-700 dark:text-sky-200 shadow-sm'
-                    : 'text-slate-600 dark:text-sky-100/65 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                {link.label}
-              </Link>
-            );
-          })}
-        </div>
+          {/* Tablet Links (md only, unchanged) */}
+          <div className="hidden md:flex lg:hidden items-center gap-0.5">
+            {navLinks.map((link) => {
+              const isActive =
+                link.href === '/' ? pathname === '/' : pathname.startsWith(link.href);
+              return (
+                <Link
+                  key={link.href}
+                  href={link.href}
+                  className={`px-2.5 py-1.5 rounded-full text-xs font-medium transition-colors ${
+                    isActive
+                      ? 'bg-[var(--ice)] text-[var(--deep-blue)]'
+                      : 'text-muted-foreground hover:text-foreground'
+                  }`}
+                >
+                  {link.label}
+                </Link>
+              );
+            })}
+          </div>
 
-        {/* Utility / Admin Actions */}
-        <div className="hidden md:flex items-center gap-1.5 pr-0.5">
-          <MagneticButton strength={0.22}>
+          {/* Desktop Utility (unchanged) */}
+          <div className="hidden md:flex items-center gap-1.5">
             <button
+              type="button"
               onClick={toggleTheme}
-              className="p-2 rounded-full text-slate-600 hover:text-sky-600 dark:text-sky-200/80 dark:hover:text-sky-100 hover:bg-white/80 dark:hover:bg-white/10 transition-all duration-300 cursor-pointer"
-              aria-label="Toggle theme"
-              title={theme === 'dark' ? 'Switch to Ice Light Mode' : 'Switch to Arctic Night Mode'}
+              className="min-w-[40px] min-h-[40px] rounded-full flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer"
+              aria-label="Toggle color theme"
             >
-              {theme === 'dark' ? <Sun className="w-4 h-4 text-amber-300" /> : <Moon className="w-4 h-4 text-sky-600" />}
+              {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             </button>
-          </MagneticButton>
 
-          {isAdmin ? (
-            <MagneticButton strength={0.15}>
+            {isAdmin ? (
               <Link
                 href="/admin"
-                className="btn-ice-primary flex items-center gap-1.5 px-4 py-1.5 rounded-full text-xs font-semibold"
+                className="album-btn-primary inline-flex items-center gap-1.5 min-h-[38px] px-4 rounded-full text-xs font-medium"
               >
                 <LayoutDashboard className="w-3.5 h-3.5" />
                 <span>Admin</span>
               </Link>
-            </MagneticButton>
-          ) : (
-            <MagneticButton strength={0.15}>
+            ) : (
               <Link
                 href="/login"
-                className="btn-ice-secondary flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-medium"
+                className="album-btn-secondary inline-flex items-center gap-1.5 min-h-[38px] px-4 rounded-full text-xs font-medium"
               >
-                <Lock className="w-3.5 h-3.5 text-sky-500 dark:text-sky-300" />
-                <span>Login</span>
+                <Lock className="w-3.5 h-3.5 text-muted-foreground" />
+                <span>Sign in</span>
               </Link>
-            </MagneticButton>
-          )}
+            )}
+          </div>
+
+          {/* Mobile Utility */}
+          <div className="flex md:hidden items-center gap-1">
+            <button
+              type="button"
+              onClick={toggleTheme}
+              className="min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center text-foreground hover:bg-muted transition-colors cursor-pointer"
+              aria-label="Toggle color theme"
+            >
+              {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setIsOpen(true)}
+              className="min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center text-foreground hover:bg-muted transition-colors cursor-pointer"
+              aria-label="Open menu"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+          </div>
         </div>
+      </nav>
 
-        {/* Mobile Menu Button & Theme Switcher */}
-        <div className="flex md:hidden items-center gap-1.5">
-          <button
-            onClick={toggleTheme}
-            className="p-2 rounded-full text-slate-600 dark:text-sky-200 hover:bg-white/70 dark:hover:bg-white/10 transition-colors cursor-pointer"
-            aria-label="Toggle theme"
-          >
-            {theme === 'dark' ? <Sun className="w-4 h-4 text-amber-300" /> : <Moon className="w-4 h-4 text-sky-600" />}
-          </button>
-
-          <button
-            onClick={() => setIsOpen(!isOpen)}
-            className="p-2 rounded-full text-slate-700 dark:text-sky-100 bg-white/70 dark:bg-white/10 border border-white/80 dark:border-white/10 transition-colors cursor-pointer"
-            aria-label="Toggle navigation menu"
-          >
-            <AnimatePresence mode="wait">
-              {isOpen ? (
-                <motion.div key="close" initial={{ rotate: -90, opacity: 0 }} animate={{ rotate: 0, opacity: 1 }} exit={{ rotate: 90, opacity: 0 }} transition={{ duration: 0.18 }}>
-                  <X className="w-4 h-4" />
-                </motion.div>
-              ) : (
-                <motion.div key="menu" initial={{ rotate: 90, opacity: 0 }} animate={{ rotate: 0, opacity: 1 }} exit={{ rotate: -90, opacity: 0 }} transition={{ duration: 0.18 }}>
-                  <Menu className="w-4 h-4" />
-                </motion.div>
-              )}
-            </AnimatePresence>
-          </button>
-        </div>
-      </div>
-
-      {/* Mobile Frosted Menu */}
+      {/* PREMIUM FULL-SCREEN MOBILE MENU (Solid opaque background, mobile only) */}
       <AnimatePresence>
         {isOpen && (
-          <>
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.25 }}
-              className="fixed inset-0 bg-sky-950/20 dark:bg-black/50 backdrop-blur-md md:hidden"
-              style={{ top: 0, zIndex: -1 }}
-              onClick={() => setIsOpen(false)}
-            />
-            <motion.div
-              variants={menuVariants}
-              initial="closed"
-              animate="open"
-              exit="exit"
-              className="mx-auto mt-3 max-w-md p-3 glass-ultra rounded-3xl flex flex-col space-y-1 md:hidden"
-            >
+          <motion.div
+            key="mobile-fullscreen-menu"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+            className="fixed inset-0 z-[100] md:hidden bg-[#FAF9F7] dark:bg-[#131211] flex flex-col justify-between px-6 pt-5 pb-8 overflow-y-auto"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Navigation menu"
+          >
+            {/* Top row inside menu */}
+            <div className="flex items-center justify-between">
+              <Link
+                href="/"
+                onClick={closeMenu}
+                className="flex items-center gap-2.5 min-h-[44px]"
+              >
+                <span className="flex items-center justify-center w-8 h-8 rounded-full bg-[var(--sky)] text-[#0E2433]">
+                  <Heart className="w-3.5 h-3.5 fill-current" />
+                </span>
+                <span className="font-serif text-lg font-medium tracking-tight text-foreground">
+                  Vasu &amp; Mini
+                </span>
+              </Link>
+
+              <button
+                type="button"
+                onClick={closeMenu}
+                className="min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center bg-muted text-foreground hover:opacity-80 transition-opacity cursor-pointer"
+                aria-label="Close menu"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Large Fraunces staggered links */}
+            <nav className="flex flex-col gap-1.5 my-auto py-8">
               {navLinks.map((link, i) => {
-                const isActive = pathname === link.href;
+                const isActive =
+                  link.href === '/' ? pathname === '/' : pathname.startsWith(link.href);
                 const Icon = link.icon;
                 return (
                   <motion.div
                     key={link.href}
-                    variants={linkVariants}
-                    initial="closed"
-                    animate="open"
-                    custom={i}
+                    initial={{ opacity: 0, y: 18 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{
+                      duration: 0.35,
+                      delay: 0.05 + i * 0.045,
+                      ease: [0.22, 1, 0.36, 1],
+                    }}
                   >
                     <Link
                       href={link.href}
-                      onClick={() => setIsOpen(false)}
-                      className={`flex items-center space-x-3 px-4 py-3 rounded-2xl text-[15px] font-medium transition-all duration-300 ${
+                      onClick={closeMenu}
+                      className={`flex items-center gap-4 px-4 py-3 rounded-2xl transition-colors ${
                         isActive
-                          ? 'bg-sky-500/10 text-sky-700 dark:bg-sky-400/15 dark:text-sky-200 border border-sky-200/70 dark:border-sky-300/20'
-                          : 'text-slate-700 dark:text-sky-100/80 hover:bg-white/60 dark:hover:bg-white/5'
+                          ? 'bg-[var(--ice)] text-[var(--deep-blue)]'
+                          : 'text-foreground hover:bg-muted/70'
                       }`}
                     >
-                      <Icon className={`w-4 h-4 ${isActive ? 'text-sky-500 dark:text-sky-300' : 'text-slate-400 dark:text-sky-200/50'}`} />
-                      <span>{link.label}</span>
-                      {isActive && (
-                        <div className="ml-auto w-1.5 h-1.5 rounded-full bg-sky-500 dark:bg-sky-300" />
-                      )}
+                      <Icon
+                        className={`w-5 h-5 shrink-0 ${
+                          isActive ? 'text-[var(--deep-blue)]' : 'text-muted-foreground'
+                        }`}
+                      />
+                      <span className="font-serif text-[2rem] leading-tight font-medium tracking-tight">
+                        {link.label}
+                      </span>
                     </Link>
                   </motion.div>
                 );
               })}
+            </nav>
 
-              <motion.div
-                variants={linkVariants}
-                initial="closed"
-                animate="open"
-                custom={navLinks.length}
-                className="pt-2 mt-1 border-t border-sky-100 dark:border-white/10"
-              >
-                {isAdmin ? (
-                  <Link
-                    href="/admin"
-                    onClick={() => setIsOpen(false)}
-                    className="btn-ice-primary flex items-center justify-center space-x-2 py-3 rounded-2xl text-sm font-semibold"
-                  >
-                    <LayoutDashboard className="w-4 h-4" />
-                    <span>Admin Panel</span>
-                  </Link>
-                ) : (
-                  <Link
-                    href="/login"
-                    onClick={() => setIsOpen(false)}
-                    className="btn-ice-secondary flex items-center justify-center space-x-2 py-3 rounded-2xl text-sm font-medium"
-                  >
-                    <Lock className="w-4 h-4 text-sky-500 dark:text-sky-300" />
-                    <span>Login</span>
-                  </Link>
-                )}
-              </motion.div>
+            {/* Bottom action: Admin / Sign in */}
+            <motion.div
+              initial={{ opacity: 0, y: 14 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.35, delay: 0.34, ease: [0.22, 1, 0.36, 1] }}
+              className="pt-5 border-t border-border"
+            >
+              {isAdmin ? (
+                <Link
+                  href="/admin"
+                  onClick={closeMenu}
+                  className="album-btn-primary w-full min-h-[52px] rounded-full text-sm font-medium flex items-center justify-center gap-2"
+                >
+                  <LayoutDashboard className="w-4 h-4" />
+                  <span>Admin Panel</span>
+                </Link>
+              ) : (
+                <Link
+                  href="/login"
+                  onClick={closeMenu}
+                  className="album-btn-primary w-full min-h-[52px] rounded-full text-sm font-medium flex items-center justify-center gap-2"
+                >
+                  <Lock className="w-4 h-4" />
+                  <span>Sign in</span>
+                </Link>
+              )}
             </motion.div>
-          </>
+          </motion.div>
         )}
       </AnimatePresence>
-    </nav>
-
-    {/* Native iOS-style Floating Bottom Tab Bar (Mobile Only) */}
-    <div className="fixed bottom-3 left-3 right-3 z-40 md:hidden flex justify-center pointer-events-none">
-      <div className="pointer-events-auto w-full max-w-sm glass-ultra rounded-full px-2 py-1.5 flex items-center justify-around">
-        {[
-          { href: '/', label: 'Home', icon: Heart },
-          { href: '/memories', label: 'Gallery', icon: Camera },
-          { href: '/timeline', label: 'Timeline', icon: Calendar },
-          { href: '/map', label: 'Map', icon: MapPin },
-          { href: '/scrapbook', label: 'Book', icon: BookOpen },
-        ].map((item) => {
-          const isActive = pathname === item.href;
-          const Icon = item.icon;
-          return (
-            <Link
-              key={item.href}
-              href={item.href}
-              className={`relative flex flex-col items-center justify-center gap-0.5 px-3 py-1.5 rounded-full transition-colors ${
-                isActive
-                  ? 'text-sky-600 dark:text-sky-300'
-                  : 'text-slate-500 dark:text-sky-100/60'
-              }`}
-            >
-              {isActive && (
-                <motion.span
-                  layoutId="mobile-tab-active"
-                  transition={{ type: 'spring', stiffness: 420, damping: 32 }}
-                  className="absolute inset-0 rounded-full bg-sky-500/12 dark:bg-sky-400/15"
-                />
-              )}
-              <Icon className={`relative z-10 w-4 h-4 ${isActive ? 'fill-sky-500/15' : ''}`} />
-              <span className="relative z-10 text-[9.5px] font-medium tracking-tight">{item.label}</span>
-            </Link>
-          );
-        })}
-      </div>
-    </div>
     </>
   );
 }
