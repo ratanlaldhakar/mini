@@ -91,14 +91,8 @@ export default function AmbientSoundtrack() {
   useEffect(() => {
     loadPlaylist();
 
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_e, session) => {
-      if (session) loadPlaylist();
-      else {
-        setEnabledTracks([]);
-        setActiveTrack(null);
-        audioRef.current?.pause();
-        setIsPlaying(false);
-      }
+    const { data: { subscription } } = supabase.auth.onAuthStateChange(() => {
+      loadPlaylist();
     });
 
     const audio = new Audio();

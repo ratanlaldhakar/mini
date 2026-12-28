@@ -86,8 +86,9 @@ export async function getSignedMediaUrl(
     .createSignedUrl(ref.path, expiresInSeconds);
 
   if (error || !data?.signedUrl) {
-    console.warn('Could not create signed URL for', cacheKey, error?.message);
-    return null;
+    // Public bucket fallback for logged-out visitors
+    const { data: pub } = supabase.storage.from(ref.bucket).getPublicUrl(ref.path);
+    return pub?.publicUrl || rawUrlOrPath;
   }
 
   signedUrlCache.set(cacheKey, {
