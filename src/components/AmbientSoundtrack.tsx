@@ -3,6 +3,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { supabase } from '@/utils/supabase';
+import { signMediaMap } from '@/utils/media';
 import {
   Music,
   Volume2,
@@ -59,7 +60,17 @@ export default function AmbientSoundtrack() {
           ? data.value
           : [];
 
-      const enabled = tracks.filter((t) => t.enabled !== false && t.url);
+      const rawEnabled = tracks.filter((t) => t.enabled !== false && t.url);
+      const urlMap = await signMediaMap(
+        rawEnabled.flatMap((t) => [t.url, t.artwork_url]),
+        'photos'
+      );
+
+      const enabled = rawEnabled.map((t) => ({
+        ...t,
+        url: urlMap[t.url] || t.url,
+        artwork_url: t.artwork_url ? urlMap[t.artwork_url] || t.artwork_url : undefined,
+      }));
       setEnabledTracks(enabled);
 
       if (enabled.length > 0) {
